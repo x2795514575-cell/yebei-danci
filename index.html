@@ -155,11 +155,12 @@ select{font-size:14px;padding:8px 10px;border-radius:10px;border:1.5px solid var
   width:0%;transition:width .25s}
 #study .s-count{font-size:12.5px;color:var(--sub);white-space:nowrap}
 #study .stage{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  padding:0 24px;gap:8px}
+  padding:0 24px;gap:8px;touch-action:pan-y}
 #study .feat{margin-top:4px}
 #study .feat .r{font-size:14px;font-weight:700}
 #study .card-main{width:100%;background:var(--card);border-radius:26px;box-shadow:var(--shadow);
-  padding:52px 22px 46px;display:flex;flex-direction:column;align-items:center;gap:12px}
+  padding:52px 22px 46px;display:flex;flex-direction:column;align-items:center;gap:12px;
+  touch-action:pan-y}
 #study .word{font-size:46px;font-weight:800;letter-spacing:.5px;text-align:center;
   font-family:Georgia,"Times New Roman",serif;word-break:break-word}
 #study .phone{color:var(--sub);font-size:17px;min-height:24px}
@@ -220,6 +221,15 @@ select{font-size:14px;padding:8px 10px;border-radius:10px;border:1.5px solid var
 #done .stat .cell{flex:1;background:var(--bg);border-radius:12px;padding:10px 4px}
 #done .stat b{font-size:18px;display:block}
 #done .stat span{font-size:11px;color:var(--sub)}
+#done .box{background:var(--card);border-radius:24px;padding:28px 24px;width:100%;max-width:360px;
+  text-align:center;animation:up .22s;max-height:85vh;overflow-y:auto}
+#done .done-words{display:flex;flex-wrap:wrap;gap:7px;margin:6px 0 18px;justify-content:center}
+#done .dw-chip{background:var(--bg);border-radius:12px;padding:7px 12px;font-size:13.5px;
+  color:var(--ink);display:flex;flex-direction:column;gap:2px;align-items:center}
+#done .dw-chip .dw-w{font-weight:600;font-family:Georgia,serif}
+#done .dw-chip .dw-m{display:none;font-size:11.5px;color:var(--sub);max-width:180px}
+#done .dw-chip.open{background:var(--acc-soft)}
+#done .dw-chip.open .dw-m{display:block}
 #done button{width:100%;margin-top:8px}
 
 /* ===== 单词详情浮层 ===== */
@@ -441,6 +451,7 @@ select{font-size:14px;padding:8px 10px;border-radius:10px;border:1.5px solid var
 <!-- ========== 学习界面 ========== -->
 <div id="study" class="hidden">
   <div class="s-top">
+    <button class="close" id="study-prev" style="font-size:14px;padding:6px 8px">↩</button>
     <button class="close" id="study-close">← 返回</button>
     <div class="bar-wrap"><div class="bar" id="study-bar"></div></div>
     <div class="s-count" id="study-count"></div>
@@ -493,6 +504,7 @@ select{font-size:14px;padding:8px 10px;border-radius:10px;border:1.5px solid var
       <div class="cell"><b id="done-wr">0</b><span>重学次数</span></div>
       <div class="cell"><b id="done-tm">0s</b><span>用时</span></div>
     </div>
+    <div class="done-words" id="done-words"></div>
     <button class="bigbtn" id="done-again">再来一组</button>
     <button class="rowcard" style="margin-top:10px;justify-content:center" id="done-back">返回今日计划</button>
   </div>
@@ -553,12 +565,14 @@ function loadState(){
         if(!(s.set.from===1&&s.set.to===283))set.customRanges=[[s.set.from,s.set.to]];
       }
       stat=s.stat||{};
+      pendSess=s.pend||null;
     }}
   catch(e){}
 }
 let saveTimer=null;
+let pendSess=null;
 function saveState(){clearTimeout(saveTimer);saveTimer=setTimeout(flushSave,1500);}
-function flushSave(){clearTimeout(saveTimer);localStorage.setItem(LS,JSON.stringify({rec,set,stat}));}
+function flushSave(){clearTimeout(saveTimer);localStorage.setItem(LS,JSON.stringify({rec,set,stat,pend:pendSess}));}
 window.addEventListener('pagehide',flushSave);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')flushSave();});
 function todayKey(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
@@ -632,7 +646,9 @@ function renderHome(){
     :(canNew?'没有到期词，可以学 '+canNew+' 个新词':'今日计划已完成 🎉');
   document.getElementById('row-due-s').textContent=due.length+' 个单词已到复习时间';
   document.getElementById('row-new-s').textContent=nw.length+' 个新词待学（'+rangeLabel()+'）';
-  document.getElementById('btn-start').disabled=(due.length===0&&canNew===0);
+  document.getElementById('btn-start').disabled=(due.length===0&&canNew===0&&!(pendSess&&pendSess.cards&&pendSess.cards.length));
+  document.getElementById('btn-start').innerHTML=(pendSess&&pendSess.cards&&pendSess.cards.length)
+    ?('▶ 继续学习 · 剩 '+pendSess.cards.length+' 张'):'▶ 开始学习 · 一组20词';
   document.getElementById('shuffle-chip').classList.toggle('on',!!set.shuffle);
   // 未来7天（单趟扫描）
   const sd=document.getElementById('sched');sd.innerHTML='';
@@ -660,7 +676,23 @@ document.getElementById('shuffle-chip').addEventListener('click',()=>{
 
 /* ===== 学习会话 ===== */
 let sess=null;
+function persistSess(){
+  if(!sess)return;
+  const remain=sess.cards.slice(sess.i);
+  pendSess=remain.length?{cards:remain.map(c=>({w:c.w,wrongs:c.wrongs||0,wasDue:c.wasDue})),
+    total:sess.total,ok:sess.ok,wr:sess.wr,t0:sess.t0,hist:sess.hist}:null;
+  flushSave();
+}
+function resumeSession(){
+  const p=pendSess;pendSess=null;flushSave();
+  sess={cards:p.cards.map(c=>({w:c.w,wrongs:c.wrongs||0,wasDue:c.wasDue})),
+    total:p.total,i:0,ok:p.ok||0,wr:p.wr||0,t0:p.t0||Date.now(),shownAt:0,hist:p.hist||[]};
+  document.getElementById('resume-btn').classList.add('hidden');
+  document.getElementById('study').classList.remove('hidden');
+  showCard();
+}
 function startSession(mode){
+  if(mode==='mix'&&pendSess&&pendSess.cards&&pendSess.cards.length){resumeSession();return;}
   const due=dueList(),nw=newList(),td=todayStat();
   const quota=Math.max(0,set.dailyNew-td.new_);
   let queue=[];
@@ -776,12 +808,13 @@ function nextCard(){
 document.getElementById('study-speak').addEventListener('click',()=>speak(sess.cards[sess.i].w));
 document.getElementById('study-close').addEventListener('click',()=>{
   const done=sess.total-(sess.cards.length-sess.i);
+  const remain=sess.cards.length-sess.i;
+  persistSess();
   document.getElementById('study').classList.add('hidden');
   document.getElementById('resume-btn').classList.add('hidden');
   sess=null;
-  flushSave();
   renderHome();
-  toast(done>0?('已退出，已记录 '+done+' 个词，进度已保存'):'已退出，未作答的词保持原样');
+  toast(done>0?('已退出，剩 '+remain+' 张，下次点开始会自动继续'):'已退出，未作答的词保持原样');
 });
 /* 左滑回看上一个单词 */
 let rpIdx=0;
@@ -811,28 +844,23 @@ document.getElementById('rp-prev').addEventListener('click',()=>{if(rpIdx>0){rpI
 document.getElementById('rp-next').addEventListener('click',()=>{if(rpIdx<sess.hist.length-1){rpIdx++;renderReplay();}});
 document.getElementById('rp-back').addEventListener('click',()=>document.getElementById('replay').classList.add('hidden'));
 document.getElementById('replay').addEventListener('click',e=>{if(e.target===e.currentTarget)document.getElementById('replay').classList.add('hidden');});
-/* 手势：学习页左滑触发回看 */
-let swX=0,swY=0,swOnBtn=false;
-document.getElementById('study').addEventListener('touchstart',e=>{
-  swX=e.touches[0].clientX;swY=e.touches[0].clientY;
-  swOnBtn=!!e.target.closest('button');
-},{passive:true});
-document.getElementById('study').addEventListener('touchend',e=>{
-  const dx=e.changedTouches[0].clientX-swX,dy=e.changedTouches[0].clientY-swY;
-  if(!swOnBtn&&dx<-60&&Math.abs(dx)>Math.abs(dy)*1.5)openReplay();
-},{passive:true});
-let mX=0,mY=0,mDown=false,mOnBtn=false;
-document.getElementById('study').addEventListener('mousedown',e=>{
-  mX=e.clientX;mY=e.clientY;mDown=true;mOnBtn=!!e.target.closest('button');
+/* 手势：学习页左滑触发回看（pointer事件，触屏+鼠标通用） */
+let pX=0,pY=0,pDown=false,pOnBtn=false;
+const studyEl=document.getElementById('study');
+studyEl.addEventListener('pointerdown',e=>{
+  pX=e.clientX;pY=e.clientY;pDown=true;pOnBtn=!!e.target.closest('button');
 });
-window.addEventListener('mouseup',e=>{
-  if(!mDown)return;mDown=false;
-  const dx=e.clientX-mX,dy=e.clientY-mY;
-  if(!mOnBtn&&dx<-60&&Math.abs(dx)>Math.abs(dy)*1.5)openReplay();
+studyEl.addEventListener('pointerup',e=>{
+  if(!pDown)return;pDown=false;
+  const dx=e.clientX-pX,dy=e.clientY-pY;
+  if(!pOnBtn&&dx<-60&&Math.abs(dx)>Math.abs(dy)*1.5)openReplay();
 });
+studyEl.addEventListener('pointercancel',()=>{pDown=false;});
+document.getElementById('study-prev').addEventListener('click',openReplay);
 /* 学习页顶部查词：暂停会话 -> 词典，可一键继续 */
 document.getElementById('study-search').addEventListener('click',()=>{
   document.getElementById('study').classList.add('hidden');
+  persistSess();
   const rb=document.getElementById('resume-btn');
   rb.classList.remove('hidden');
   rb.textContent='▶ 继续学习（剩 '+(sess.cards.length-sess.i)+' 张）';
@@ -846,12 +874,22 @@ document.getElementById('resume-btn').addEventListener('click',()=>{
 function finishSession(){
   document.getElementById('study').classList.add('hidden');
   document.getElementById('resume-btn').classList.add('hidden');
+  pendSess=null;
   flushSave();
   const tm=Math.round((Date.now()-sess.t0)/1000);
   document.getElementById('done-ok').textContent=sess.ok;
   document.getElementById('done-wr').textContent=sess.wr;
   document.getElementById('done-tm').textContent=(tm>=60?Math.floor(tm/60)+'m':'')+(tm%60)+'s';
   document.getElementById('done-h').textContent=sess.wr===0?'全对！一组 20 词拿下 🎉':'本组完成！';
+  // 本组单词列表（纯英文，点击展开中文）
+  const dw=document.getElementById('done-words');dw.innerHTML='';
+  sess.hist.forEach(h=>{
+    const d=wordOf(h.w);
+    const b=document.createElement('button');b.className='dw-chip';
+    b.innerHTML='<span class="dw-w">'+esc(h.w)+'</span><span class="dw-m">'+(d&&d.mean?esc(d.mean):'')+'</span>';
+    b.addEventListener('click',()=>b.classList.toggle('open'));
+    dw.appendChild(b);
+  });
   document.getElementById('done').classList.remove('hidden');
   saveState();renderHome();
 }
