@@ -230,6 +230,8 @@ select{font-size:14px;padding:8px 10px;border-radius:10px;border:1.5px solid var
 #done .dw-chip .dw-m{display:none;font-size:11.5px;color:var(--sub);max-width:180px}
 #done .dw-chip.open{background:var(--acc-soft)}
 #done .dw-chip.open .dw-m{display:block}
+#done .dw-chip .dw-w i{font-style:normal;font-size:10px;color:var(--sub);font-weight:400;margin-left:3px}
+#done .done-hint{font-size:10.5px;color:var(--sub);margin:-8px 0 12px}
 #done button{width:100%;margin-top:8px}
 
 /* ===== 单词详情浮层 ===== */
@@ -505,6 +507,7 @@ select{font-size:14px;padding:8px 10px;border-radius:10px;border:1.5px solid var
       <div class="cell"><b id="done-tm">0s</b><span>用时</span></div>
     </div>
     <div class="done-words" id="done-words"></div>
+    <div class="done-hint">点击单词展开中文 · 小字是下次复习时间</div>
     <button class="bigbtn" id="done-again">再来一组</button>
     <button class="rowcard" style="margin-top:10px;justify-content:center" id="done-back">返回今日计划</button>
   </div>
@@ -641,24 +644,27 @@ function renderHome(){
   document.getElementById('c-new').textContent=canNew;
   document.getElementById('c-done').textContent=td.rev+td.new_;
   document.getElementById('range-tag').textContent=rangeLabel();
+  // 未来7天计数（先算，供计划文案与日程条共用）
+  const dayStart=Date.now();const dayCounts=[0,0,0,0,0,0,0];
+  for(const w of Object.keys(rec)){
+    const rr=rec[w];
+    if(rr.st!=='due'||!inRange(rr.p))continue;
+    const off=Math.round((rr.due-dayStart)/DAY);
+    if(off>=0&&off<7)dayCounts[off]++;
+  }
+  const tm=dayCounts[1];
   document.getElementById('today-plan').textContent=due.length
     ?('今天有 '+due.length+' 个词到期，先复习再学新词')
-    :(canNew?'没有到期词，可以学 '+canNew+' 个新词':'今日计划已完成 🎉');
+    :(tm>0?('今天没有到期词，明天将复习 '+tm+' 个'+(canNew>0?'，可以先学 '+canNew+' 个新词':''))
+    :(canNew?'没有到期词，可以学 '+canNew+' 个新词':'今日计划已完成 🎉'));
   document.getElementById('row-due-s').textContent=due.length+' 个单词已到复习时间';
   document.getElementById('row-new-s').textContent=nw.length+' 个新词待学（'+rangeLabel()+'）';
   document.getElementById('btn-start').disabled=(due.length===0&&canNew===0&&!(pendSess&&pendSess.cards&&pendSess.cards.length));
   document.getElementById('btn-start').innerHTML=(pendSess&&pendSess.cards&&pendSess.cards.length)
     ?('▶ 继续学习 · 剩 '+pendSess.cards.length+' 张'):'▶ 开始学习 · 一组20词';
   document.getElementById('shuffle-chip').classList.toggle('on',!!set.shuffle);
-  // 未来7天（单趟扫描）
+  // 未来7天日程条（dayCounts 已在上方计算）
   const sd=document.getElementById('sched');sd.innerHTML='';
-  const dayStart=Date.now();const dayCounts=[0,0,0,0,0,0,0];
-  for(const w of Object.keys(rec)){
-    const r=rec[w];
-    if(r.st!=='due'||!inRange(r.p))continue;
-    const off=Math.floor((r.due-dayStart)/DAY);
-    if(off>=0&&off<7)dayCounts[off]++;
-  }
   for(let i=0;i<7;i++){
     const d=new Date(dayStart+i*DAY);
     const chip=document.createElement('div');chip.className='chip'+(i===0?' today':'');
@@ -781,12 +787,14 @@ document.getElementById('btn-next').addEventListener('click',()=>{
 });
 function applySRS(c,rt){
   const r=recOf(c.w);let fb='';
+  const prevLvl=r.lvl;
   if(c.wrongs===0){
     r.lvl=Math.min(r.lvl+1,8);
     r.ef=Math.min(r.ef+.06,3.2);
-    const f=rt<=1800?1.6:(rt<=5000?1.3:1.0);
+    // 第一次认识：固定明天复习；第二次起才按速度拉长间隔
+    const f=prevLvl===0?1.0:(rt<=1800?1.6:(rt<=5000?1.3:1.0));
     r.ivl=Math.max(1,Math.round(LADDER[r.lvl]*f*(r.ef/2.5)));
-    fb=rt<=1800?'⚡ 秒记，间隔拉长':(rt<=5000?'✓ 已记住':'有点犹豫，下次近些');
+    fb=prevLvl===0?'✓ 已安排：明天复习':(rt<=1800?'⚡ 秒记，间隔拉长':(rt<=5000?'✓ 已记住':'有点犹豫，下次近些'));
   }else{
     r.lvl=Math.max(r.lvl,1);
     const f=Math.pow(.6,c.wrongs);
@@ -881,12 +889,19 @@ function finishSession(){
   document.getElementById('done-wr').textContent=sess.wr;
   document.getElementById('done-tm').textContent=(tm>=60?Math.floor(tm/60)+'m':'')+(tm%60)+'s';
   document.getElementById('done-h').textContent=sess.wr===0?'全对！一组 20 词拿下 🎉':'本组完成！';
-  // 本组单词列表（纯英文，点击展开中文）
+  // 本组单词列表（纯英文，点击展开中文；小字=下次复习时间）
   const dw=document.getElementById('done-words');dw.innerHTML='';
+  const now0=Date.now();
   sess.hist.forEach(h=>{
     const d=wordOf(h.w);
+    const r=rec[h.w];
+    let tag='';
+    if(r&&r.st==='due'){
+      const off=Math.round((r.due-now0)/DAY);
+      if(Number.isFinite(off))tag=off<=0?'今天':(off===1?'明天':off+'天后');
+    }
     const b=document.createElement('button');b.className='dw-chip';
-    b.innerHTML='<span class="dw-w">'+esc(h.w)+'</span><span class="dw-m">'+(d&&d.mean?esc(d.mean):'')+'</span>';
+    b.innerHTML='<span class="dw-w">'+esc(h.w)+(tag?' <i>'+tag+'</i>':'')+'</span><span class="dw-m">'+(d&&d.mean?esc(d.mean):'')+'</span>';
     b.addEventListener('click',()=>b.classList.toggle('open'));
     dw.appendChild(b);
   });
