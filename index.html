@@ -583,6 +583,7 @@ function fmtDate(ts){const d=new Date(ts);return (d.getMonth()+1)+'月'+d.getDat
 
 function listBlock(n){const s=set.listStart+(n-1)*7;return [s,Math.min(s+6,283)];}
 function inRange(p){
+  if(p==null)return true; /* 旧记录无页码时不过滤 */
   if(set.selLists.length===0&&set.customRanges.length===0)return true;
   for(const n of set.selLists){const b=listBlock(n);if(p>=b[0]&&p<=b[1])return true;}
   for(const r of set.customRanges){if(p>=r[0]&&p<=r[1])return true;}
@@ -595,7 +596,8 @@ function rangeLabel(){
   for(const r of set.customRanges)parts.push('第'+r[0]+'—'+r[1]+'页');
   return parts.join(' + ');
 }
-function recOf(w){let r=rec[w];if(!r){r={lvl:0,ivl:0,ef:2.5,due:0,st:'new',wr:0,n:0,fav:0};}
+function recOf(w){let r=rec[w];if(!r){r={lvl:0,ivl:0,ef:2.5,due:0,st:'new',wr:0,n:0,fav:0,
+    p:(WD.find(x=>x.w===w)||{}).p||0};}
   return r;}
 function wordOf(w){
   const d=WD.find(x=>x.w===w);
