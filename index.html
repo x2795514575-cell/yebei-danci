@@ -134,6 +134,8 @@ nav button:active{transform:scale(.92)}
 select{font-size:14px;padding:8px 10px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg)}
 .mini-btn{background:var(--acc-soft);color:var(--acc);font-weight:600;font-size:13px;
   padding:8px 14px;border-radius:10px}
+.rev-cap-chips{display:flex;gap:6px;flex-wrap:wrap}
+.mini-btn.rc.on{background:var(--acc);color:#fff}
 .danger-btn{background:var(--bad-soft);color:var(--bad);font-weight:600;font-size:13px;
   padding:8px 14px;border-radius:10px}
 .ok{font-size:12px;color:var(--sub)}
@@ -410,6 +412,15 @@ select{font-size:14px;padding:8px 10px;border-radius:10px;border:1.5px solid var
           </div>
         </div>
         <div class="set-item">
+          <div class="lab">每日复习上限<div class="hint">到期词超过上限会顺延到明天，欠账分几天还清</div></div>
+          <div class="rev-cap-chips">
+            <button class="mini-btn rc" data-v="40">40</button>
+            <button class="mini-btn rc" data-v="60">60</button>
+            <button class="mini-btn rc" data-v="100">100</button>
+            <button class="mini-btn rc" data-v="0">不限</button>
+          </div>
+        </div>
+        <div class="set-item">
           <div class="lab">背景图<div class="hint">随机风景照，每次打开自动换一张</div></div>
           <button class="mini-btn" id="btn-bg">换一张</button>
         </div>
@@ -556,13 +567,13 @@ window.EXT=[{"w":"a","m":"art.一(个);每一(个);(同类事物中)任一个","
 const LADDER=[0,1,2,4,7,14,30,60,120];
 const DAY=86400000;
 const LS='wb_v2';
-let rec={},set={selLists:[],customRanges:[],listStart:1,dailyNew:20,shuffle:false,profile:{name:'',sig:'',av:''}},stat={};
+let rec={},set={selLists:[],customRanges:[],listStart:1,dailyNew:20,revCap:60,shuffle:false,profile:{name:'',sig:'',av:''}},stat={};
 
 function loadState(){
   try{const s=JSON.parse(localStorage.getItem(LS)||'null');
     if(s){
       rec=s.rec||{};
-      set=Object.assign({selLists:[],customRanges:[],listStart:1,dailyNew:20,shuffle:false,profile:{name:'',sig:'',av:''}},s.set);
+      set=Object.assign({selLists:[],customRanges:[],listStart:1,dailyNew:20,revCap:60,shuffle:false,profile:{name:'',sig:'',av:''}},s.set);
       if(!set.profile)set.profile={name:'',sig:'',av:''};
       if(s.set&&s.set.selLists===undefined&&s.set.from!==undefined){
         if(!(s.set.from===1&&s.set.to===283))set.customRanges=[[s.set.from,s.set.to]];
@@ -652,19 +663,25 @@ function renderHome(){
     const rr=rec[w];
     if(rr.st!=='due'||!inRange(rr.p))continue;
     const off=Math.round((rr.due-dayStart)/DAY);
-    if(off>=0&&off<7)dayCounts[off]++;
+    const dayIdx=off<0?0:off; /* 过期未复习的都算今天 */
+    if(dayIdx<7)dayCounts[dayIdx]++;
   }
   const tm=dayCounts[1];
+  const revLeft=set.revCap?Math.max(0,set.revCap-td.rev):0;
   document.getElementById('today-plan').textContent=due.length
-    ?('今天有 '+due.length+' 个词到期，先复习再学新词')
+    ?('今天有 '+due.length+' 个词到期'
+      +(set.revCap&&due.length>revLeft?('，每日复习上限 '+set.revCap+' 个，其余顺延'):'')
+      +'，先复习再学新词')
     :(tm>0?('今天没有到期词，明天将复习 '+tm+' 个'+(canNew>0?'，可以先学 '+canNew+' 个新词':''))
     :(canNew?'没有到期词，可以学 '+canNew+' 个新词':'今日计划已完成 🎉'));
-  document.getElementById('row-due-s').textContent=due.length+' 个单词已到复习时间';
+  document.getElementById('row-due-s').textContent=due.length+' 个单词已到复习时间'
+    +(set.revCap?(' · 今日额度剩 '+revLeft+' 个'):'');
   document.getElementById('row-new-s').textContent=nw.length+' 个新词待学（'+rangeLabel()+'）';
   document.getElementById('btn-start').disabled=(due.length===0&&canNew===0&&!(pendSess&&pendSess.cards&&pendSess.cards.length));
   document.getElementById('btn-start').innerHTML=(pendSess&&pendSess.cards&&pendSess.cards.length)
     ?('▶ 继续学习 · 剩 '+pendSess.cards.length+' 张'):'▶ 开始学习 · 一组20词';
   document.getElementById('shuffle-chip').classList.toggle('on',!!set.shuffle);
+  renderRevCap();
   // 未来7天日程条（dayCounts 已在上方计算）
   const sd=document.getElementById('sched');sd.innerHTML='';
   for(let i=0;i<7;i++){
@@ -703,16 +720,22 @@ function startSession(mode){
   if(mode==='mix'&&pendSess&&pendSess.cards&&pendSess.cards.length){resumeSession();return;}
   const due=dueList(),nw=newList(),td=todayStat();
   const quota=Math.max(0,set.dailyNew-td.new_);
+  const revQuota=set.revCap?Math.max(0,set.revCap-td.rev):Infinity;
   let queue=[];
-  if(mode==='due')queue=due.slice(0,20);
+  if(mode==='due')queue=due.slice(0,Math.min(20,revQuota));
   else if(mode==='new')queue=nw.slice(0,20);
   else{
-    queue=due.slice(0,20);
+    queue=due.slice(0,Math.min(20,revQuota));
     let left=20-queue.length;
     const usable=nw.slice(0,quota);
     queue=queue.concat(usable.slice(0,left));
   }
-  if(queue.length===0){toast('没有可学的单词');return;}
+  if(queue.length===0){
+    toast(mode==='due'&&due.length>0
+      ?('今天复习额度用完了，剩下 '+due.length+' 个顺延到明天')
+      :'没有可学的单词');
+    return;
+  }
   if(set.shuffle){for(let i=queue.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));const t=queue[i];queue[i]=queue[j];queue[j]=t;}}
   sess={cards:queue.map(w=>({w,wrongs:0,wasDue:rec[w]&&rec[w].st==='due'})),
     total:queue.length,i:0,ok:0,wr:0,t0:Date.now(),shownAt:0,hist:[]};
@@ -1138,6 +1161,15 @@ function renderRangeUI(){
 document.getElementById('chip-all').addEventListener('click',()=>{
   set.selLists=[];set.customRanges=[];saveState();renderRangeUI();renderHome();
   toast('已恢复全部范围（第1—283页）');});
+/* 每日复习上限 */
+function renderRevCap(){
+  document.querySelectorAll('.rc').forEach(b=>b.classList.toggle('on',parseInt(b.dataset.v,10)===set.revCap));
+}
+document.querySelectorAll('.rc').forEach(b=>b.addEventListener('click',()=>{
+  const v=parseInt(b.dataset.v,10);
+  set.revCap=v;saveState();renderRevCap();renderHome();
+  toast(v===0?'已设为不限：当天到期全部安排':('每日复习上限 '+v+' 个，超出顺延到明天'));
+}));
 document.getElementById('list-start-apply').addEventListener('click',()=>{
   const v=Math.max(1,Math.min(283,+document.getElementById('list-start').value||1));
   set.listStart=v;saveState();renderRangeUI();renderHome();toast('List 1 起始页已设为第'+v+'页');});
